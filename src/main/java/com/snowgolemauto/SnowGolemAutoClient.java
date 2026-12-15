@@ -302,7 +302,7 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 
 	private static Entity nearestGolem(Minecraft mc, AABB box, Vec3 from) {
 		List<Entity> list = mc.level.getEntities((Entity) null, box,
-				e -> e.getType() == EntityType.SNOW_GOLEM && e.isAlive());
+				e -> e.isAlive() && EntityType.getKey(e.getType()).getPath().equals("snow_golem"));
 		Entity best = null;
 		double bestDist = Double.MAX_VALUE;
 		for (Entity e : list) {

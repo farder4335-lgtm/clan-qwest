@@ -13,5 +13,9 @@
 	"snow_golem_auto.snow_blocks": "Снежный блок x2",
 	"snow_golem_auto.pumpkin": "Вырезанная тыква или светильник Джека",
 	"snow_golem_auto.shears": "Ножницы",
-	"snow_golem_auto.place_failed": "Не удалось поставить блоки (далеко?)"
+	"snow_golem_auto.place_failed": "Не удалось поставить блоки (далеко?)",
+	"key.snow_golem_auto.auto": "Авто-режим (ходить, строить, срезать, убивать)",
+	"snow_golem_auto.auto_on": "Авто-режим ВКЛ",
+	"snow_golem_auto.auto_off": "Авто-режим ВЫКЛ",
+	"snow_golem_auto.no_spot": "Рядом нет свободного места, авто-режим остановлен"
 }

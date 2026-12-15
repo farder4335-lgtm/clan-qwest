@@ -13,5 +13,9 @@
 	"snow_golem_auto.snow_blocks": "Snow Block x2",
 	"snow_golem_auto.pumpkin": "Carved Pumpkin or Jack o'Lantern",
 	"snow_golem_auto.shears": "Shears",
-	"snow_golem_auto.place_failed": "Could not place the blocks (out of reach?)"
+	"snow_golem_auto.place_failed": "Could not place the blocks (out of reach?)",
+	"key.snow_golem_auto.auto": "Automatic mode (walk, build, shear, kill)",
+	"snow_golem_auto.auto_on": "Automatic mode ON",
+	"snow_golem_auto.auto_off": "Automatic mode OFF",
+	"snow_golem_auto.no_spot": "No free spot nearby, automatic mode stopped"
 }

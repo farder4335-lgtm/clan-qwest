@@ -16,12 +16,14 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
@@ -30,7 +32,9 @@ import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
 import java.lang.reflect.Method;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 
 /**
@@ -38,12 +42,14 @@ import java.util.function.Predicate;
  *
  * Key 1: builds a snow golem (2 snow blocks + a pumpkin) on the block you look at, then kills it.
  * Key 2: shears the pumpkin off the nearest snow golem.
+ * Key 3: automatic mode - walks to a free spot, builds a golem, shears the pumpkin, kills it, picks the
+ * pumpkin up again and repeats until something runs out.
  */
 public class SnowGolemAutoClient implements ClientModInitializer {
 	public static final String MOD_ID = "snow_golem_auto";
 
 	private enum Phase {
-		IDLE, BASE, MIDDLE, HEAD, WAIT_SPAWN, KILL
+		IDLE, WALK, BASE, MIDDLE, HEAD, WAIT_SPAWN, SHEAR, KILL, PICKUP
 	}
 
 	private static final int TIMEOUT_TICKS = 30;
@@ -51,6 +57,11 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 	private static final int STEP_DELAY = 12;
 	/** Pause (ticks) before the first hit and between hits. */
 	private static final int HIT_DELAY = 8;
+	/** How far (blocks) the automatic mode looks for a free spot. */
+	private static final int SEARCH_RADIUS = 6;
+	/** Horizontal distance to the spot at which the player stops walking and builds. */
+	private static final double BUILD_DISTANCE = 2.8;
+	private static final int WALK_TIMEOUT = 120;
 
 	private static final Predicate<ItemStack> SNOW = s -> s.is(Items.SNOW_BLOCK);
 	private static final Predicate<ItemStack> PUMPKIN = s -> s.is(Items.CARVED_PUMPKIN) || s.is(Items.JACK_O_LANTERN);
@@ -59,6 +70,7 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 
 	private KeyMapping keyBuildKill;
 	private KeyMapping keyShear;
+	private KeyMapping keyAuto;
 
 	private Phase phase = Phase.IDLE;
 	private BlockPos ground;
@@ -66,6 +78,10 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 	private Entity golem;
 	private int timer;
 	private int cooldown;
+	private boolean auto;
+	private boolean walking;
+	private boolean weaponChosen;
+	private final Set<BlockPos> badSpots = new HashSet<>();
 
 	private Method interactMethod;
 	private boolean interactLookedUp;
@@ -79,6 +95,9 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 		keyShear = KeyMappingHelper.registerKeyMapping(new KeyMapping(
 				"key.snow_golem_auto.shear", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, category));
 
+		keyAuto = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+				"key.snow_golem_auto.auto", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_J, category));
+
 		ClientTickEvents.START_CLIENT_TICK.register(this::onTick);
 	}
 
@@ -86,10 +105,13 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 		LocalPlayer player = mc.player;
 		boolean build = false;
 		boolean shear = false;
+		boolean toggleAuto = false;
 		while (keyBuildKill.consumeClick()) build = true;
 		while (keyShear.consumeClick()) shear = true;
+		while (keyAuto.consumeClick()) toggleAuto = true;
 
 		if (player == null || mc.level == null || mc.gameMode == null) {
+			auto = false;
 			reset();
 			return;
 		}
@@ -100,14 +122,23 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 			return;
 		}
 
+		if (toggleAuto) {
+			reset();
+			auto = !auto;
+			badSpots.clear();
+			message(player, Component.translatable(auto ? "snow_golem_auto.auto_on" : "snow_golem_auto.auto_off"));
+			return;
+		}
 		if (shear) {
+			auto = false;
 			reset();
 			shearNearest(mc, player);
 			return;
 		}
 		if (build) {
-			if (phase != Phase.IDLE) {
-				reset(); // pressing again cancels a running build
+			if (phase != Phase.IDLE || auto) {
+				auto = false;
+				reset(); // pressing again cancels a running build or the automatic mode
 			} else {
 				startBuild(mc, player);
 			}
@@ -120,14 +151,170 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 		}
 
 		switch (phase) {
+			case IDLE -> {
+				if (auto) {
+					nextAutoSpot(mc, player);
+				}
+			}
+			case WALK -> walkToSpot(mc, player);
 			case BASE -> placeBase(mc, player);
 			case MIDDLE -> placeMiddle(mc, player);
 			case HEAD -> placeHead(mc, player);
 			case WAIT_SPAWN -> waitSpawn(mc, player);
+			case SHEAR -> shearFirst(mc, player);
 			case KILL -> kill(mc, player);
-			default -> {
+			case PICKUP -> pickUp(mc, player);
+		}
+	}
+
+	// ----------------------------------------------------------- automatic
+
+	private void nextAutoSpot(Minecraft mc, LocalPlayer player) {
+		if (countItems(player, SNOW) < 2) {
+			stopAuto(player, "snow_golem_auto.missing", Component.translatable("snow_golem_auto.snow_blocks"));
+			return;
+		}
+		if (countItems(player, PUMPKIN) < 1) {
+			stopAuto(player, "snow_golem_auto.missing", Component.translatable("snow_golem_auto.pumpkin"));
+			return;
+		}
+
+		BlockPos spot = findSpot(mc, player);
+		if (spot == null) {
+			stopAuto(player, "snow_golem_auto.no_spot");
+			return;
+		}
+		base = spot;
+		ground = spot.below();
+		golem = null;
+		timer = 0;
+		phase = Phase.WALK;
+	}
+
+	private void stopAuto(LocalPlayer player, String key, Object... args) {
+		auto = false;
+		reset();
+		message(player, Component.translatable(key, args));
+	}
+
+	private BlockPos findSpot(Minecraft mc, LocalPlayer player) {
+		BlockPos origin = player.blockPosition();
+		BlockPos best = null;
+		double bestDist = Double.MAX_VALUE;
+		for (int dx = -SEARCH_RADIUS; dx <= SEARCH_RADIUS; dx++) {
+			for (int dz = -SEARCH_RADIUS; dz <= SEARCH_RADIUS; dz++) {
+				for (int dy = -1; dy <= 1; dy++) {
+					BlockPos pos = origin.offset(dx, dy, dz);
+					if (badSpots.contains(pos) || !validSpot(mc, player, pos)) {
+						continue;
+					}
+					double dist = Vec3.atCenterOf(pos).distanceToSqr(player.position());
+					if (dist < bestDist) {
+						bestDist = dist;
+						best = pos;
+					}
+				}
 			}
 		}
+		return best;
+	}
+
+	/** Three free blocks above a sturdy block, with nobody standing in the way. */
+	private boolean validSpot(Minecraft mc, LocalPlayer player, BlockPos pos) {
+		for (int i = 0; i < 3; i++) {
+			BlockState state = mc.level.getBlockState(pos.above(i));
+			if (!state.canBeReplaced() || !state.getFluidState().isEmpty()) {
+				return false;
+			}
+		}
+		BlockPos below = pos.below();
+		if (!mc.level.getBlockState(below).isFaceSturdy(mc.level, below, Direction.UP)) {
+			return false;
+		}
+		AABB column = new AABB(pos.getX(), pos.getY(), pos.getZ(), pos.getX() + 1.0, pos.getY() + 3.0, pos.getZ() + 1.0);
+		if (player.getBoundingBox().intersects(column)) {
+			return false;
+		}
+		return mc.level.getEntities((Entity) null, column, e -> e != player && e.isPickable()).isEmpty();
+	}
+
+	private void walkToSpot(Minecraft mc, LocalPlayer player) {
+		Vec3 target = Vec3.atCenterOf(base);
+		double dx = target.x - player.getX();
+		double dz = target.z - player.getZ();
+		if (Math.sqrt(dx * dx + dz * dz) <= BUILD_DISTANCE) {
+			stopWalking();
+			timer = 0;
+			phase = Phase.BASE;
+			cooldown = STEP_DELAY;
+			return;
+		}
+		if (++timer > WALK_TIMEOUT) {
+			badSpots.add(base);
+			reset();
+			return;
+		}
+		walkTo(mc, player, target);
+	}
+
+	private void walkTo(Minecraft mc, LocalPlayer player, Vec3 target) {
+		double dx = target.x - player.getX();
+		double dz = target.z - player.getZ();
+		float yaw = (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0F;
+		player.setYRot(yaw);
+		player.yRotO = yaw;
+		player.setXRot(0.0F);
+		player.xRotO = 0.0F;
+		mc.options.keyUp.setDown(true);
+		mc.options.keyJump.setDown(player.horizontalCollision && player.onGround());
+		walking = true;
+	}
+
+	private void stopWalking() {
+		if (!walking) {
+			return;
+		}
+		walking = false;
+		Minecraft mc = Minecraft.getInstance();
+		mc.options.keyUp.setDown(false);
+		mc.options.keyJump.setDown(false);
+		KeyMapping.setAll(); // hand the keys back to the real keyboard state
+	}
+
+	private void shearFirst(Minecraft mc, LocalPlayer player) {
+		if (golem != null && golem.isAlive() && select(mc, player, SHEARS)) {
+			faceEntity(player, golem);
+			interactEntity(mc, player, golem);
+			player.swing(InteractionHand.MAIN_HAND);
+		}
+		weaponChosen = false;
+		phase = Phase.KILL;
+		cooldown = HIT_DELAY;
+	}
+
+	private void pickUp(Minecraft mc, LocalPlayer player) {
+		Vec3 around = Vec3.atCenterOf(base);
+		AABB box = new AABB(base).inflate(8.0, 3.0, 8.0);
+		Entity item = null;
+		double bestDist = Double.MAX_VALUE;
+		for (Entity e : mc.level.getEntities((Entity) null, box,
+				e -> e instanceof ItemEntity ie && PUMPKIN.test(ie.getItem()))) {
+			double d = e.position().distanceToSqr(around);
+			if (d < bestDist) {
+				bestDist = d;
+				item = e;
+			}
+		}
+		if (item == null || ++timer > WALK_TIMEOUT) {
+			if (item == null && timer < 10) {
+				timer++; // the drop may not have appeared yet
+				return;
+			}
+			stopWalking();
+			reset();
+			return;
+		}
+		walkTo(mc, player, item.position());
 	}
 
 	// ---------------------------------------------------------------- build
@@ -218,9 +405,9 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 		if (found != null) {
 			golem = found;
 			timer = 0;
-			phase = Phase.KILL;
+			weaponChosen = false;
+			phase = auto && countItems(player, SHEARS) > 0 ? Phase.SHEAR : Phase.KILL;
 			cooldown = HIT_DELAY;
-			select(mc, player, SWORD); // best effort: a sword kills faster, otherwise stay with the current item
 			return;
 		}
 		if (++timer > TIMEOUT_TICKS) {
@@ -232,19 +419,35 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 
 	private void kill(Minecraft mc, LocalPlayer player) {
 		if (golem == null || !golem.isAlive() || golem.isRemoved()) {
+			stopWalking();
 			message(player, Component.translatable("snow_golem_auto.killed"));
-			reset();
+			if (auto) {
+				timer = 0;
+				phase = Phase.PICKUP;
+				cooldown = HIT_DELAY;
+			} else {
+				reset();
+			}
 			return;
+		}
+
+		if (!weaponChosen) {
+			weaponChosen = true;
+			select(mc, player, SWORD); // best effort: a sword kills faster, otherwise stay with the current item
 		}
 
 		Vec3 eye = player.getEyePosition();
 		double reach = player.entityInteractionRange();
-		if (golem.getBoundingBox().distanceToSqr(eye) > reach * reach) {
-			if (++timer > TIMEOUT_TICKS) {
+		if (golem.getBoundingBox().distanceToSqr(eye) > reach * reach - 0.5) {
+			if (++timer > WALK_TIMEOUT) {
+				stopWalking();
 				fail(player, "snow_golem_auto.too_far");
+				return;
 			}
+			walkTo(mc, player, golem.position());
 			return;
 		}
+		stopWalking();
 		timer = 0;
 
 		faceEntity(player, golem);
@@ -391,10 +594,15 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 
 	private void fail(LocalPlayer player, String key, Object... args) {
 		message(player, Component.translatable(key, args));
+		if (auto && base != null) {
+			badSpots.add(base); // skip this spot and carry on with the next one
+		}
 		reset();
 	}
 
 	private void reset() {
+		stopWalking();
+		weaponChosen = false;
 		phase = Phase.IDLE;
 		ground = null;
 		base = null;

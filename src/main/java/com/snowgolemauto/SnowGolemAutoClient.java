@@ -143,7 +143,10 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 		}
 
 		BlockPos groundPos = hit.getBlockPos();
-		BlockPos basePos = groundPos.above();
+		// A replaceable block (snow layer, grass, ...) is replaced by the first snow block,
+		// so the golem is built in its place; otherwise it is built on top of the block.
+		boolean replaceable = mc.level.getBlockState(groundPos).canBeReplaced();
+		BlockPos basePos = replaceable ? groundPos : groundPos.above();
 		for (int i = 0; i < 3; i++) {
 			if (!mc.level.getBlockState(basePos.above(i)).canBeReplaced()) {
 				message(player, Component.translatable("snow_golem_auto.no_space"));

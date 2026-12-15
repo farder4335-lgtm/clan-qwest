@@ -47,6 +47,10 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 	}
 
 	private static final int TIMEOUT_TICKS = 30;
+	/** Pause (ticks, 20 per second) between building steps. */
+	private static final int STEP_DELAY = 12;
+	/** Pause (ticks) before the first hit and between hits. */
+	private static final int HIT_DELAY = 8;
 
 	private static final Predicate<ItemStack> SNOW = s -> s.is(Items.SNOW_BLOCK);
 	private static final Predicate<ItemStack> PUMPKIN = s -> s.is(Items.CARVED_PUMPKIN) || s.is(Items.JACK_O_LANTERN);
@@ -61,6 +65,7 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 	private BlockPos base;
 	private Entity golem;
 	private int timer;
+	private int cooldown;
 
 	private Method interactMethod;
 	private boolean interactLookedUp;
@@ -106,6 +111,11 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 			} else {
 				startBuild(mc, player);
 			}
+			return;
+		}
+
+		if (cooldown > 0) {
+			cooldown--;
 			return;
 		}
 
@@ -166,6 +176,7 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 		}
 		clickTopFace(mc, player, ground);
 		timer = 0;
+		cooldown = STEP_DELAY;
 		phase = Phase.MIDDLE;
 	}
 
@@ -180,6 +191,7 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 		}
 		clickTopFace(mc, player, base);
 		timer = 0;
+		cooldown = STEP_DELAY;
 		phase = Phase.HEAD;
 	}
 
@@ -194,6 +206,7 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 		}
 		clickTopFace(mc, player, base.above());
 		timer = 0;
+		cooldown = STEP_DELAY;
 		phase = Phase.WAIT_SPAWN;
 	}
 
@@ -203,6 +216,7 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 			golem = found;
 			timer = 0;
 			phase = Phase.KILL;
+			cooldown = HIT_DELAY;
 			select(mc, player, SWORD); // best effort: a sword kills faster, otherwise stay with the current item
 			return;
 		}
@@ -234,6 +248,7 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 		if (player.getAttackStrengthScale(0.0F) >= 1.0F) {
 			mc.gameMode.attack(player, golem);
 			player.swing(InteractionHand.MAIN_HAND);
+			cooldown = HIT_DELAY;
 		}
 	}
 
@@ -382,6 +397,7 @@ public class SnowGolemAutoClient implements ClientModInitializer {
 		base = null;
 		golem = null;
 		timer = 0;
+		cooldown = 0;
 	}
 
 	private static void message(LocalPlayer player, Component text) {

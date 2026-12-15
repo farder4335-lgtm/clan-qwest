@@ -1,0 +1,17 @@
+{
+	"key.category.snow_golem_auto.main": "Snow Golem Auto",
+	"key.snow_golem_auto.build_kill": "Build and kill snow golem",
+	"key.snow_golem_auto.shear": "Shear pumpkin off snow golem",
+	"snow_golem_auto.look_at_block": "Look at the ground block where the golem should be built",
+	"snow_golem_auto.no_space": "Not enough free space (needs 3 free blocks above the target block)",
+	"snow_golem_auto.missing": "Missing item: %s",
+	"snow_golem_auto.not_spawned": "The snow golem did not appear",
+	"snow_golem_auto.too_far": "The snow golem is out of reach",
+	"snow_golem_auto.killed": "Snow golem killed",
+	"snow_golem_auto.no_golem": "No snow golem nearby",
+	"snow_golem_auto.sheared": "Sheared the pumpkin",
+	"snow_golem_auto.snow_blocks": "Snow Block x2",
+	"snow_golem_auto.pumpkin": "Carved Pumpkin or Jack o'Lantern",
+	"snow_golem_auto.shears": "Shears",
+	"snow_golem_auto.place_failed": "Could not place the blocks (out of reach?)"
+}

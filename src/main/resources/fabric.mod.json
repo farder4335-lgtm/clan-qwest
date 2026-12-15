@@ -1,0 +1,19 @@
+{
+	"schemaVersion": 1,
+	"id": "snow_golem_auto",
+	"version": "${version}",
+	"name": "Snow Golem Auto",
+	"description": "Client-side keybinds: automatically build a snow golem and kill it, and a separate keybind that shears the pumpkin off the nearest snow golem.",
+	"authors": ["farder4335-lgtm"],
+	"license": "MIT",
+	"environment": "client",
+	"entrypoints": {
+		"client": ["com.snowgolemauto.SnowGolemAutoClient"]
+	},
+	"depends": {
+		"fabricloader": ">=${loader_version}",
+		"minecraft": "~${minecraft_version}",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}
